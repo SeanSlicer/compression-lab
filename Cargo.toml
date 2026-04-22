@@ -1,0 +1,30 @@
+[package]
+name = "compression-lab"
+version = "0.1.0"
+edition = "2021"
+description = "Interactive Windows playground for classic data compression algorithms."
+license = "MIT"
+repository = ""
+default-run = "compression-lab"
+
+[[bin]]
+name = "compression-lab"
+path = "src/main.rs"
+
+[[bin]]
+name = "complab-cli"
+path = "src/bin/cli.rs"
+
+[lib]
+name = "compression_lab"
+path = "src/lib.rs"
+
+[dependencies]
+
+[dev-dependencies]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
