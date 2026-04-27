@@ -6,3 +6,4 @@
 //! exercise the algorithms directly.
 
 pub mod algorithms;
+pub mod bitio;
