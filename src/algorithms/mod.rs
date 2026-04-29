@@ -4,4 +4,5 @@
 //! (`encode` / `decode`) operating on raw byte slices.
 
 pub mod huffman;
+pub mod lz77;
 pub mod rle;
