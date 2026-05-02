@@ -5,4 +5,5 @@
 
 pub mod huffman;
 pub mod lz77;
+pub mod lzw;
 pub mod rle;
