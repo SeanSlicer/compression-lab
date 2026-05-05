@@ -20,6 +20,7 @@ name = "compression_lab"
 path = "src/lib.rs"
 
 [dependencies]
+flate2 = { version = "1.0", default-features = false, features = ["rust_backend"] }
 
 [dev-dependencies]
 
