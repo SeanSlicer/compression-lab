@@ -20,6 +20,9 @@ name = "compression_lab"
 path = "src/lib.rs"
 
 [dependencies]
+eframe = { version = "0.27", default-features = false, features = ["default_fonts", "glow"] }
+egui = "0.27"
+egui_extras = { version = "0.27", features = ["all_loaders"] }
 flate2 = { version = "1.0", default-features = false, features = ["rust_backend"] }
 
 [dev-dependencies]
