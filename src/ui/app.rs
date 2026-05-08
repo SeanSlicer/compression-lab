@@ -1,16 +1,24 @@
 use eframe::egui;
 
-use crate::{measure, AlgorithmKind, Measurement};
+use crate::{measure, measure_all, AlgorithmKind, Measurement};
 
 use super::views;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Single,
+    Compare,
+}
 
 pub struct App {
     pub input_text: String,
     pub input_bytes_override: Option<Vec<u8>>,
     pub selected: AlgorithmKind,
+    pub tab: Tab,
     pub last: Option<Measurement>,
     pub last_encoded: Option<Vec<u8>>,
     pub last_decoded: Option<Vec<u8>>,
+    pub comparison: Vec<Measurement>,
     pub status: String,
 }
 
@@ -20,9 +28,11 @@ impl Default for App {
             input_text: DEFAULT_SAMPLE.to_string(),
             input_bytes_override: None,
             selected: AlgorithmKind::Lz77,
+            tab: Tab::Single,
             last: None,
             last_encoded: None,
             last_decoded: None,
+            comparison: Vec::new(),
             status: "Pick an algorithm and click Compress.".to_string(),
         }
     }
@@ -81,6 +91,21 @@ impl App {
         self.last_encoded = encoded;
         self.last_decoded = decoded;
     }
+
+    pub fn run_comparison(&mut self) {
+        let input: Vec<u8> = self.current_input().to_vec();
+        let results = measure_all(&input);
+        let best = results
+            .iter()
+            .filter(|m| m.roundtrip_ok)
+            .min_by(|a, b| a.ratio().partial_cmp(&b.ratio()).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|m| m.kind);
+        self.comparison = results;
+        self.status = match best {
+            Some(k) => format!("Best ratio on this input: {}", k.name()),
+            None => "All algorithms failed.".into(),
+        };
+    }
 }
 
 impl eframe::App for App {
@@ -90,6 +115,10 @@ impl eframe::App for App {
                 ui.heading("compression-lab");
                 ui.separator();
                 ui.label("a hands-on tour of byte-shrinking tricks");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.selectable_value(&mut self.tab, Tab::Compare, "Compare");
+                    ui.selectable_value(&mut self.tab, Tab::Single, "Single");
+                });
             });
         });
 
@@ -105,7 +134,10 @@ impl eframe::App for App {
         });
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            views::main_panel(self, ui);
+            match self.tab {
+                Tab::Single => views::main_panel(self, ui),
+                Tab::Compare => views::compare_panel(self, ui),
+            }
         });
     }
 }
