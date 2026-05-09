@@ -26,6 +26,16 @@ impl AlgorithmKind {
         AlgorithmKind::Deflate,
     ];
 
+    pub fn short_name(self) -> &'static str {
+        match self {
+            Self::Rle => "rle",
+            Self::Huffman => "huffman",
+            Self::Lz77 => "lz77",
+            Self::Lzw => "lzw",
+            Self::Deflate => "deflate",
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Rle => "RLE (PackBits)",

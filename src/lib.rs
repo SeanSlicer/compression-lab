@@ -8,6 +8,7 @@
 pub mod algorithm;
 pub mod algorithms;
 pub mod bitio;
+pub mod samples;
 pub mod ui;
 
 pub use algorithm::{measure, measure_all, AlgorithmKind, Measurement};

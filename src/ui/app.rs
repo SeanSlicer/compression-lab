@@ -92,6 +92,62 @@ impl App {
         self.last_decoded = decoded;
     }
 
+    pub fn load_file(&mut self) {
+        let path = match rfd::FileDialog::new().pick_file() {
+            Some(p) => p,
+            None => return,
+        };
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                let display_name = path.file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("file");
+                let size = bytes.len();
+                if let Ok(s) = std::str::from_utf8(&bytes) {
+                    self.input_text = s.to_string();
+                    self.input_bytes_override = None;
+                } else {
+                    self.input_text = format!("(binary file: {} bytes — not shown as text)", size);
+                    self.input_bytes_override = Some(bytes);
+                }
+                self.status = format!("Loaded {} ({} bytes)", display_name, size);
+            }
+            Err(e) => self.status = format!("Load failed: {e}"),
+        }
+    }
+
+    pub fn save_encoded(&mut self) {
+        let Some(bytes) = &self.last_encoded else {
+            self.status = "Nothing to save — run an algorithm first.".into();
+            return;
+        };
+        let suggested = format!("output.{}.bin", self.selected.short_name());
+        let path = match rfd::FileDialog::new().set_file_name(&suggested).save_file() {
+            Some(p) => p,
+            None => return,
+        };
+        match std::fs::write(&path, bytes) {
+            Ok(()) => self.status = format!("Saved {} bytes to {}", bytes.len(), path.display()),
+            Err(e) => self.status = format!("Save failed: {e}"),
+        }
+    }
+
+    pub fn load_sample(&mut self, idx: usize) {
+        let samples = crate::samples::all();
+        let Some(s) = samples.get(idx) else { return; };
+        let bytes = s.load();
+        let name = s.name;
+        let len = bytes.len();
+        if let Ok(text) = std::str::from_utf8(&bytes) {
+            self.input_text = text.to_string();
+            self.input_bytes_override = None;
+        } else {
+            self.input_text = format!("(synthetic binary sample: {} bytes)", len);
+            self.input_bytes_override = Some(bytes);
+        }
+        self.status = format!("Sample loaded: {} ({} bytes)", name, len);
+    }
+
     pub fn run_comparison(&mut self) {
         let input: Vec<u8> = self.current_input().to_vec();
         let results = measure_all(&input);
@@ -110,6 +166,38 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        egui::TopBottomPanel::top("menubar").show(ctx, |ui| {
+            egui::menu::bar(ui, |ui| {
+                ui.menu_button("File", |ui| {
+                    if ui.button("Open input…").clicked() {
+                        ui.close_menu();
+                        self.load_file();
+                    }
+                    if ui.button("Save encoded output…").clicked() {
+                        ui.close_menu();
+                        self.save_encoded();
+                    }
+                    ui.separator();
+                    if ui.button("Quit").clicked() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                });
+                ui.menu_button("Samples", |ui| {
+                    let samples = crate::samples::all();
+                    for (i, s) in samples.iter().enumerate() {
+                        if ui.button(s.name).on_hover_text(s.description).clicked() {
+                            ui.close_menu();
+                            self.load_sample(i);
+                        }
+                    }
+                });
+                ui.menu_button("View", |ui| {
+                    ui.selectable_value(&mut self.tab, Tab::Single, "Single algorithm");
+                    ui.selectable_value(&mut self.tab, Tab::Compare, "Compare all");
+                });
+            });
+        });
+
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("compression-lab");
