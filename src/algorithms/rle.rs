@@ -1,17 +1,40 @@
 //! PackBits-style Run-Length Encoding.
 //!
-//! Output stream is a sequence of "packets". Each packet begins with a control
+//! # The idea
+//!
+//! RLE is the simplest compression scheme that gives a real ratio on real
+//! data: any time the input repeats the same byte, we replace the repetition
+//! with a (count, byte) pair. It's perfect for bitmaps, paint-bucket fills,
+//! line-art icons — anything with flat regions of identical pixels.
+//!
+//! The naive encoding `[(count, byte), (count, byte), ...]` has a nasty
+//! failure mode: incompressible input doubles in size, because every byte
+//! becomes a `(1, byte)` pair. PackBits — the variant Apple shipped with
+//! MacPaint and that ended up in the TIFF spec — fixes this with a clever
+//! signed-control-byte framing that lets us mix "literal blocks" and "runs"
+//! in the same stream.
+//!
+//! # The framing
+//!
+//! Output is a sequence of "packets". Each packet starts with a control
 //! byte interpreted as a signed `i8`:
 //!
-//! * `n >= 0`  — copy the next `n + 1` literal bytes verbatim
-//! * `n <  0`  — repeat the next single byte `1 - n` times (so `-1` → 2 copies,
-//!               `-127` → 128 copies)
-//! * `-128`    — reserved / no-op (never emitted)
+//! * `n >= 0` → copy the next `n + 1` literal bytes verbatim.
+//!              (Range: 0..=127 ⇒ 1..=128 literals.)
+//! * `n <  0` → repeat the next single byte `1 - n` times.
+//!              (Range: -1 ⇒ 2 copies, -127 ⇒ 128 copies.)
+//! * `-128`   → reserved / no-op. Never emitted. Treated as a stream error.
 //!
-//! This is the same shape used by classic image formats (TIFF, MacPaint). It
-//! degrades gracefully on incompressible input — the worst case is a
-//! one-byte-per-128 overhead instead of the doubling you get with naive
-//! `(count, byte)` pair RLE.
+//! Why split the negative-range that way? Because `1 - (-127) = 128`, which
+//! is the largest run we can describe in one packet. And by reserving -128
+//! (whose negation would overflow `i8`), the two ranges stay perfectly
+//! symmetric in size (128 each).
+//!
+//! # Worst case
+//!
+//! For genuinely random input we emit ⌈N/128⌉ literal packets, each with a
+//! one-byte header. That's ~0.78% overhead — basically free. Compare with
+//! naive (count, byte) RLE which would double the size.
 //!
 //! # Examples
 //!
@@ -24,8 +47,21 @@
 
 use std::fmt;
 
+/// Largest run a single packet can describe (in bytes). Determined by the
+/// signed control byte: 1 - (-127) = 128.
 const MAX_RUN: usize = 128;
+
+/// Largest literal block a single packet can describe. Determined by the
+/// positive side of the signed control byte: 127 + 1 = 128.
 const MAX_LITERAL: usize = 128;
+
+/// Minimum run length we bother encoding as a run. A run packet costs 2
+/// bytes (control + payload); a 2-byte run would also cost 2 bytes as a
+/// literal block (control + 2 payload, but the next byte's literal would
+/// have continued the same block anyway, so it's effectively 2). Below 3
+/// the run encoding is strictly worse or neutral, so the tie-breaker goes
+/// to literals (which can be coalesced with neighbours).
+const MIN_RUN: usize = 3;
 
 #[derive(Debug)]
 pub enum RleError {
@@ -47,11 +83,25 @@ impl fmt::Display for RleError {
 impl std::error::Error for RleError {}
 
 /// Encode `input` using PackBits-style RLE.
+///
+/// The encoder walks the input left-to-right. At each position it decides
+/// whether the *next* packet should be a run or a literal block:
+///
+/// 1. Peek at how long a run starts here. If it's >= MIN_RUN, emit a run
+///    packet for it.
+/// 2. Otherwise, scan forward collecting bytes into a literal block until
+///    either we hit MAX_LITERAL or we spot the start of a long-enough run
+///    (which deserves its own packet).
 pub fn encode(input: &[u8]) -> Vec<u8> {
+    // Upper bound: output is never more than ~1.008 * input on incompressible
+    // data, and usually much smaller. Reserve `input.len()` and let the Vec
+    // grow if needed; this avoids a reallocation in the common case.
     let mut out = Vec::with_capacity(input.len());
     let mut i = 0;
     while i < input.len() {
-        // Probe for a run of the same byte at position i.
+        // --- Step 1: probe for a run starting at i ---
+        // We greedily extend as long as bytes match and we haven't hit the
+        // MAX_RUN cap (which would require splitting across packets anyway).
         let run_byte = input[i];
         let mut run_end = i + 1;
         while run_end < input.len()
@@ -62,29 +112,40 @@ pub fn encode(input: &[u8]) -> Vec<u8> {
         }
         let run_len = run_end - i;
 
-        if run_len >= 3 {
-            // Worth encoding as a run: control byte 1 - run_len, then the byte.
+        if run_len >= MIN_RUN {
+            // --- Step 2a: emit a run packet ---
+            // Control byte is `1 - run_len`, which lives in -127..=-2 for
+            // run_len in 3..=128. Cast through i8 then to u8 so the bit
+            // pattern is preserved (two's complement).
             out.push(((1i32 - run_len as i32) as i8) as u8);
             out.push(run_byte);
             i = run_end;
         } else {
-            // Collect a literal block until we find a long enough run.
+            // --- Step 2b: emit a literal block ---
+            // Walk forward, one byte at a time, until either:
+            //   (a) we'd exceed MAX_LITERAL, or
+            //   (b) we spot the start of a >= MIN_RUN run (which is better
+            //       served by its own run packet — so we cut the literal
+            //       block here and let the outer loop pick up the run).
             let lit_start = i;
             while i < input.len() && i - lit_start < MAX_LITERAL {
-                // Look ahead to see if a run of length >=3 starts here.
+                // Look ahead up to MIN_RUN bytes to see if a run starts here.
+                // Tight inner bound (`look - i < MIN_RUN`) keeps this O(1)
+                // per outer iteration, so the encoder stays linear.
                 let mut look = i + 1;
                 while look < input.len()
                     && input[look] == input[i]
-                    && look - i < 3
+                    && look - i < MIN_RUN
                 {
                     look += 1;
                 }
-                if look - i >= 3 {
+                if look - i >= MIN_RUN {
                     break;
                 }
                 i += 1;
             }
             let lit_len = i - lit_start;
+            // Literal control byte is `lit_len - 1`: 0..=127 for 1..=128.
             out.push((lit_len as i32 - 1) as i8 as u8);
             out.extend_from_slice(&input[lit_start..i]);
         }
@@ -93,13 +154,20 @@ pub fn encode(input: &[u8]) -> Vec<u8> {
 }
 
 /// Decode an RLE-encoded buffer produced by [`encode`].
+///
+/// The decoder is dramatically simpler than the encoder: every step is
+/// determined by the next control byte, and there's no look-ahead.
 pub fn decode(input: &[u8]) -> Result<Vec<u8>, RleError> {
+    // Output is at minimum the same size as input (literal-only stream) and
+    // at maximum 64x larger (every byte expands into a 128-run packet's
+    // payload). 2x is a reasonable starting estimate.
     let mut out = Vec::with_capacity(input.len() * 2);
     let mut i = 0;
     while i < input.len() {
         let ctrl = input[i] as i8;
         i += 1;
         if ctrl >= 0 {
+            // Literal packet: next (ctrl + 1) bytes are copied verbatim.
             let n = ctrl as usize + 1;
             if i + n > input.len() {
                 return Err(RleError::UnexpectedEof);
@@ -107,8 +175,13 @@ pub fn decode(input: &[u8]) -> Result<Vec<u8>, RleError> {
             out.extend_from_slice(&input[i..i + n]);
             i += n;
         } else if ctrl == -128 {
+            // Reserved by the PackBits spec. The encoder above never emits
+            // it; seeing it on the wire means the stream is corrupt or was
+            // produced by a noncompliant encoder.
             return Err(RleError::ReservedControlByte);
         } else {
+            // Run packet: repeat the next single byte (1 - ctrl) times.
+            // ctrl is in -127..=-1 so (1 - ctrl) is in 2..=128.
             let n = 1 - ctrl as i32;
             if i >= input.len() {
                 return Err(RleError::UnexpectedEof);
