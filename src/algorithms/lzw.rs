@@ -245,7 +245,17 @@ pub fn decode(input: &[u8]) -> Result<Vec<u8>, LzwError> {
             if (dict_first.len() as u32) < MAX_DICT {
                 dict_first.push(first_byte);
                 dict_prev.push(p as i32);
-                if (dict_first.len() as u32) == (1u32 << code_bits) && code_bits < MAX_BITS {
+                // The decoder is always one dictionary entry behind the
+                // encoder (its first read adds no entry; everything after
+                // is shifted by one). The encoder bumps its code width
+                // when `next_code` (post-insert) hits `2^W`. To keep us in
+                // sync, we bump *one entry earlier* — when our table
+                // would still be at `2^W - 1` after this insert — so the
+                // next read uses the wider codes the encoder is already
+                // emitting.
+                if (dict_first.len() as u32) + 1 == (1u32 << code_bits)
+                    && code_bits < MAX_BITS
+                {
                     code_bits += 1;
                 }
             }

@@ -22,5 +22,7 @@ fn lorem_ipsum_compresses() {
     }
     let e = huffman::encode(&data);
     assert_eq!(huffman::decode(&e).unwrap(), data);
-    assert!(e.len() * 2 < data.len());
+    // Natural English on a ~30-symbol alphabet sits around 4.5 bits/byte
+    // with Huffman, so a sub-0.7 ratio is the right realistic target.
+    assert!(e.len() * 10 < data.len() * 7);
 }

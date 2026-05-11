@@ -27,8 +27,10 @@
 //! asc), starting at 0, incrementing by 1 within a length, and shifting
 //! left by 1 when the length increases. Concretely:
 //!
-//!     lengths = [2, 2, 2, 3, 3]
-//!     codes   = [00, 01, 10, 110, 111]
+//! ```text
+//! lengths = [2, 2, 2, 3, 3]
+//! codes   = [00, 01, 10, 110, 111]
+//! ```
 //!
 //! # Length limiting
 //!
@@ -287,7 +289,7 @@ fn length_limited_lengths(freq: &[u64; 256], max_len: u8) -> [u8; 256] {
     // For "well-behaved" distributions this is always within the cap, so
     // we pay package-merge's cost only when we have to.
     let natural = natural_huffman_lengths(&active);
-    let max = *natural.iter().max().unwrap_or(&0);
+    let max = natural.iter().map(|(_, len)| *len).max().unwrap_or(0);
     if max <= max_len {
         for (sym, len) in &natural {
             lengths[*sym as usize] = *len;
@@ -492,9 +494,16 @@ mod tests {
 
     #[test]
     fn ascii_text() {
-        let data = b"the quick brown fox jumps over the lazy dog. \
-                     the quick brown fox jumps over the lazy dog.";
-        let e = encode(data);
+        // The header costs 6 + 2*n_unique bytes, so very short inputs can
+        // legitimately fail to compress (the header overhead dominates).
+        // Bulk the input up to where the per-byte savings clearly beat
+        // that fixed cost.
+        let phrase: &[u8] = b"the quick brown fox jumps over the lazy dog. ";
+        let mut data = Vec::new();
+        for _ in 0..20 {
+            data.extend_from_slice(phrase);
+        }
+        let e = encode(&data);
         assert_eq!(decode(&e).unwrap(), data);
         assert!(e.len() < data.len());
     }
