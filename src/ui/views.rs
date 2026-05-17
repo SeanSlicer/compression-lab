@@ -46,16 +46,41 @@ pub fn controls(app: &mut App, ui: &mut egui::Ui) {
     ui.separator();
     ui.add_space(8.0);
 
-    if let Some(m) = &app.last {
-        ui.heading("Result");
-        labelled(ui, "Original bytes", &m.original_len.to_string());
-        labelled(ui, "Encoded bytes", &m.encoded_len.to_string());
-        labelled(ui, "Ratio", &format!("{:.3}", m.ratio()));
-        labelled(ui, "Bits per byte", &format!("{:.3}", m.bits_per_byte()));
-        labelled(ui, "Encode time", &format!("{:.2} ms", m.encode_micros as f64 / 1000.0));
-        labelled(ui, "Decode time", &format!("{:.2} ms", m.decode_micros as f64 / 1000.0));
-        let ok = if m.roundtrip_ok { "✓ ok" } else { "✗ FAILED" };
-        labelled(ui, "Roundtrip", ok);
+    match app.tab {
+        Tab::Single => {
+            if let Some(m) = &app.last {
+                ui.heading("Result");
+                labelled(ui, "Original bytes", &m.original_len.to_string());
+                labelled(ui, "Encoded bytes", &m.encoded_len.to_string());
+                labelled(ui, "Ratio", &format!("{:.3}", m.ratio()));
+                labelled(ui, "Bits per byte", &format!("{:.3}", m.bits_per_byte()));
+                labelled(ui, "Encode time", &format!("{:.2} ms", m.encode_micros as f64 / 1000.0));
+                labelled(ui, "Decode time", &format!("{:.2} ms", m.decode_micros as f64 / 1000.0));
+                let ok = if m.roundtrip_ok { "✓ ok" } else { "✗ FAILED" };
+                labelled(ui, "Roundtrip", ok);
+            }
+        }
+        Tab::Compare => {
+            if !app.comparison.is_empty() {
+                ui.heading("Result");
+                let original_len = app.comparison
+                    .iter()
+                    .map(|m| m.original_len)
+                    .max()
+                    .unwrap_or(0);
+                labelled(ui, "Original bytes", &original_len.to_string());
+                labelled(ui, "Algorithms run", &app.comparison.len().to_string());
+                let best = app.comparison
+                    .iter()
+                    .filter(|m| m.roundtrip_ok)
+                    .min_by(|a, b| a.ratio().partial_cmp(&b.ratio()).unwrap_or(std::cmp::Ordering::Equal));
+                if let Some(b) = best {
+                    labelled(ui, "Best", b.kind.name());
+                    labelled(ui, "Best bytes out", &b.encoded_len.to_string());
+                    labelled(ui, "Best ratio", &format!("{:.3}", b.ratio()));
+                }
+            }
+        }
     }
 }
 
@@ -164,6 +189,16 @@ pub fn compare_panel(app: &mut App, ui: &mut egui::Ui) {
         ui.label(RichText::new("(empty input)").italics().weak());
         return;
     }
+
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Original bytes:").weak());
+        ui.monospace(RichText::new(original_len.to_string()).strong());
+        ui.add_space(12.0);
+        ui.label(RichText::new(
+            "Compare each algorithm's \"Bytes out\" to this — anything larger means the algorithm grew the input."
+        ).weak().italics());
+    });
+    ui.add_space(6.0);
 
     // Header row.
     egui::Grid::new("compare_grid")
